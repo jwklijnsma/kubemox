@@ -62,7 +62,8 @@ jobs:
       - name: ansible-lint
         run: |
           pipx install ansible-lint --include-deps
-          ansible-galaxy collection install -r ansible/requirements.yml
+          ansible-galaxy collection install -r ansible/requirements.yml -p ./ansible/collections
+          export ANSIBLE_COLLECTIONS_PATH="$PWD/ansible/collections"
           ansible-lint -q --nocolor --sarif-file /tmp/ansible-lint.sarif > /dev/null 2>&1 || true
           [ -s /tmp/ansible-lint.sarif ] || echo '{"version":"2.1.0","runs":[]}' > /tmp/ansible-lint.sarif
           reviewdog -name=ansible-lint -f=sarif \
