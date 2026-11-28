@@ -1,11 +1,19 @@
 name: release
 
-# Tags a release of main, publishes a GitHub release with notes generated from
-# the merged PRs, and pushes the image ghcr.io/<owner>/kubemox:X.Y.Z (+ X.Y, latest).
-# The tag is only made on a commit that passes the lint workflow.
+# Makes a kubemox release:
+#   1. works out the version (bump, exact version, or the tag you pushed),
+#   2. runs the lint workflow on that commit,
+#   3. builds the Python package (wheel + sdist) and the deploy bundle
+#      (deploy/ with the image pinned to this version, plus one rendered install.yaml),
+#   4. pushes the image ghcr.io/<owner>/kubemox:X.Y.Z, :X.Y and :latest,
+#   5. tags the commit and publishes a GitHub release with notes from the merged PRs,
+#      the files above and SHA256SUMS.
 #
-# Started by auto-release.yml (after your merged PRs, and weekly), or by hand:
-# Actions -> release -> Run workflow.
+# Ways to start it:
+#   - auto-release.yml (after your merged PRs, and weekly),
+#   - by hand: Actions -> release -> Run workflow (patch/minor/major or an exact version),
+#   - by pushing a tag yourself: git tag v0.2.0 && git push origin v0.2.0
+#     (the tagged commit must be on main).
 on:
   workflow_dispatch:
     inputs:
@@ -19,13 +27,15 @@ on:
         type: string
         required: false
       dry_run:
-        description: Dry run (work out the version and notes, tag nothing)
+        description: Dry run (work out the version, build everything, tag and publish nothing)
         type: boolean
         default: false
       only_if_changed:
         description: Skip when main has no commits since the last release (auto-release)
         type: boolean
         default: false
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
 
 concurrency:
   group: release
@@ -41,10 +51,13 @@ jobs:
       skip: ${{ steps.next.outputs.skip }}
       sha: ${{ steps.next.outputs.sha }}
       tag: ${{ steps.next.outputs.tag }}
+      version: ${{ steps.next.outputs.version }}
       previous: ${{ steps.next.outputs.previous }}
+      tag_exists: ${{ steps.next.outputs.tag_exists }}
+      dry_run: ${{ steps.next.outputs.dry_run }}
     steps:
       - name: Release only from main
-        if: github.ref != 'refs/heads/main' && !inputs.dry_run
+        if: github.ref_type == 'branch' && github.ref != 'refs/heads/main' && !inputs.dry_run
         run: |
           echo "::error::Releases are cut from main; you started this on ${GITHUB_REF_NAME}. (Dry runs may use any branch.)"
           exit 1
@@ -53,21 +66,45 @@ jobs:
         with:
           # The branch tip when the job starts, not when the run was queued: runs can
           # wait for each other (concurrency), and an earlier one may have released.
-          ref: ${{ !inputs.dry_run && github.ref_name || '' }}
+          ref: ${{ github.ref_type == 'tag' && github.ref || (!inputs.dry_run && github.ref_name || '') }}
           fetch-depth: 0
 
-      - name: Work out the next version
+      - name: Work out the version
         id: next
         env:
           BUMP: ${{ inputs.bump }}
           EXACT: ${{ inputs.version }}
           ONLY_IF_CHANGED: ${{ inputs.only_if_changed }}
+          DRY: ${{ inputs.dry_run && 'true' || 'false' }}
+          REF_TYPE: ${{ github.ref_type }}
+          GH_TOKEN: ${{ github.token }}   # gh: does the pushed tag already have a release?
         run: |
           set -euo pipefail
+          echo "dry_run=$DRY" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+          if [ "$REF_TYPE" = tag ]; then
+            # A tag pushed by hand: release exactly that commit, if it is on main.
+            tag=$GITHUB_REF_NAME
+            git fetch -q origin main
+            git merge-base --is-ancestor HEAD origin/main \
+              || { echo "::error::$tag is not on main; tag a commit of main"; exit 1; }
+            if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              echo "Release $tag already exists (made by this workflow)." | tee -a "$GITHUB_STEP_SUMMARY"
+              echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0
+            fi
+            last=$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' "$tag^" 2>/dev/null || true)
+            echo "Tag pushed: $tag (previous: ${last:-none})" | tee -a "$GITHUB_STEP_SUMMARY"
+            {
+              echo "tag=$tag"; echo "version=${tag#v}"; echo "previous=$last"
+              echo "tag_exists=true"; echo "skip=false"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
           last=$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' 2>/dev/null || true)
           new=$(git rev-list --count "${last:+$last..}HEAD")
           echo "Last release: ${last:-none}; commits since: $new" | tee -a "$GITHUB_STEP_SUMMARY"
-          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           echo "previous=$last" >> "$GITHUB_OUTPUT"
           if [ "$ONLY_IF_CHANGED" = true ] && [ "$new" -eq 0 ]; then
             echo "Nothing to release." | tee -a "$GITHUB_STEP_SUMMARY"
@@ -96,8 +133,10 @@ jobs:
             echo "::error::tag v$next already exists"; exit 1
           fi
           echo "${last:-none} -> v$next" | tee -a "$GITHUB_STEP_SUMMARY"
-          echo "tag=v$next" >> "$GITHUB_OUTPUT"
-          echo "skip=false" >> "$GITHUB_OUTPUT"
+          {
+            echo "tag=v$next"; echo "version=$next"
+            echo "tag_exists=false"; echo "skip=false"
+          } >> "$GITHUB_OUTPUT"
 
   lint:
     needs: plan
@@ -106,65 +145,71 @@ jobs:
     with:
       ref: ${{ needs.plan.outputs.sha }}
 
-  github:
+  build:
     needs: [plan, lint]
     if: needs.plan.outputs.skip != 'true'
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     env:
-      GH_TOKEN: ${{ github.token }}
-      SHA: ${{ needs.plan.outputs.sha }}
-      TAG: ${{ needs.plan.outputs.tag }}
-      PREV: ${{ needs.plan.outputs.previous }}
-      DRY_RUN: ${{ inputs.dry_run && 'true' || 'false' }}
-    steps:
-      - name: Release notes
-        run: |
-          set -euo pipefail
-          args=(-f tag_name="$TAG" -f target_commitish="$SHA")
-          [ -n "$PREV" ] && args+=(-f previous_tag_name="$PREV")
-          gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" "${args[@]}" --jq .body > generated.md
-          {
-            echo "## Get it"
-            echo
-            echo '```bash'
-            echo "docker pull ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/kubemox:${TAG#v}"
-            echo "# or the playbooks/CLI:"
-            echo "git clone --branch $TAG https://github.com/$GITHUB_REPOSITORY.git"
-            echo '```'
-            echo
-            echo "Docs: https://${GITHUB_REPOSITORY_OWNER,,}.github.io/${GITHUB_REPOSITORY#*/}/"
-            echo
-            cat generated.md
-          } > notes.md
-          cat notes.md >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Tag and create the GitHub release
-        if: env.DRY_RUN != 'true'
-        run: |
-          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$SHA" >/dev/null
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "kubemox ${TAG#v}" --notes-file notes.md
-          echo "### Released $TAG" >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Dry run
-        if: env.DRY_RUN == 'true'
-        run: |
-          echo "### Dry run: would release $TAG at ${SHA:0:7} (nothing tagged)" >> "$GITHUB_STEP_SUMMARY"
-
-  image:
-    needs: [plan, github]
-    if: needs.plan.outputs.skip != 'true' && !inputs.dry_run
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
+      VERSION: ${{ needs.plan.outputs.version }}
+      OWNER: ${{ github.repository_owner }}
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.plan.outputs.sha }}
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.15"
+
+      - name: Stamp the version
+        run: |
+          set -euo pipefail
+          sed -i -E "s/^version = \".*\"/version = \"$VERSION\"/" pyproject.toml
+          sed -i -E "s/^__version__ = \".*\"/__version__ = \"$VERSION\"/" kubemox/__init__.py
+          sed -i -E "s|^(\s*newTag:).*|\1 \"$VERSION\"|" deploy/kustomization.yaml
+          sed -i -E "s|ghcr.io/jwklijnsma/kubemox|ghcr.io/${OWNER,,}/kubemox|g" deploy/kustomization.yaml deploy/deployment.yaml
+          grep -n "version\|newTag" pyproject.toml kubemox/__init__.py deploy/kustomization.yaml
+
+      - name: Python package (wheel + sdist)
+        run: |
+          pip install -q build
+          python -m build --outdir dist/
+
+      - name: Deploy bundle and rendered install.yaml
+        run: |
+          set -euo pipefail
+          mkdir -p "stage/kubemox-deploy-$VERSION"
+          cp -r deploy/. "stage/kubemox-deploy-$VERSION/"
+          tar -C stage -czf "dist/kubemox-deploy-$VERSION.tar.gz" "kubemox-deploy-$VERSION"
+          kubectl kustomize deploy > "dist/kubemox-install-$VERSION.yaml"
+          (cd dist && sha256sum -- * > ../SHA256SUMS) && mv SHA256SUMS dist/
+          ls -l dist/ && cat dist/SHA256SUMS
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-files
+          path: dist/
+          if-no-files-found: error
+
+  image:
+    needs: [plan, lint]
+    if: needs.plan.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+      - name: Stamp the version
+        run: |
+          sed -i -E "s/^version = \".*\"/version = \"$VERSION\"/" pyproject.toml
+          sed -i -E "s/^__version__ = \".*\"/__version__ = \"$VERSION\"/" kubemox/__init__.py
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
+        if: needs.plan.outputs.dry_run != 'true'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -177,11 +222,88 @@ jobs:
             type=semver,pattern={{version}},value=${{ needs.plan.outputs.tag }}
             type=semver,pattern={{major}}.{{minor}},value=${{ needs.plan.outputs.tag }}
             type=raw,value=latest
+          labels: |
+            org.opencontainers.image.version=${{ needs.plan.outputs.version }}
       - uses: docker/build-push-action@v7
         with:
           context: .
-          push: true
+          push: ${{ needs.plan.outputs.dry_run != 'true' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: KUBESPRAY_VERSION=${{ vars.KUBESPRAY_VERSION || 'v2.29.1' }}
           cache-from: type=gha
+
+  github:
+    needs: [plan, build, image]
+    if: needs.plan.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SHA: ${{ needs.plan.outputs.sha }}
+      TAG: ${{ needs.plan.outputs.tag }}
+      VERSION: ${{ needs.plan.outputs.version }}
+      PREV: ${{ needs.plan.outputs.previous }}
+      TAG_EXISTS: ${{ needs.plan.outputs.tag_exists }}
+      DRY_RUN: ${{ needs.plan.outputs.dry_run }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-files
+          path: dist
+
+      - name: Release notes
+        run: |
+          set -euo pipefail
+          args=(-f tag_name="$TAG" -f target_commitish="$SHA")
+          [ -n "$PREV" ] && args+=(-f previous_tag_name="$PREV")
+          gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" "${args[@]}" --jq .body > generated.md
+          owner=${GITHUB_REPOSITORY_OWNER,,}
+          base="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
+          {
+            echo "## Get it"
+            echo
+            echo "**In the cluster** — edit \`config.yaml\` and the inventory source first:"
+            echo
+            echo '```bash'
+            echo "curl -sSLO $base/kubemox-deploy-$VERSION.tar.gz"
+            echo "tar xzf kubemox-deploy-$VERSION.tar.gz && cd kubemox-deploy-$VERSION"
+            echo "kubectl apply -k ."
+            echo '```'
+            echo
+            echo "**Image:** \`ghcr.io/$owner/kubemox:$VERSION\` (kubespray \`${KUBESPRAY_VERSION}\`)"
+            echo
+            echo "**CLI / playbooks:**"
+            echo
+            echo '```bash'
+            echo "pip install $base/kubemox-$VERSION-py3-none-any.whl"
+            echo "git clone --branch $TAG https://github.com/$GITHUB_REPOSITORY.git   # for ansible/"
+            echo '```'
+            echo
+            echo "Docs: https://$owner.github.io/${GITHUB_REPOSITORY#*/}/ · Checksums: \`SHA256SUMS\`"
+            echo
+            cat generated.md
+          } > notes.md
+          cat notes.md >> "$GITHUB_STEP_SUMMARY"
+        env:
+          KUBESPRAY_VERSION: ${{ vars.KUBESPRAY_VERSION || 'v2.29.1' }}
+
+      - name: Tag and create the GitHub release
+        if: env.DRY_RUN != 'true'
+        run: |
+          set -euo pipefail
+          if [ "$TAG_EXISTS" != true ]; then
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$SHA" >/dev/null
+          fi
+          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "kubemox $VERSION" --notes-file notes.md
+          echo "### Released $TAG" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Dry run
+        if: env.DRY_RUN == 'true'
+        run: |
+          {
+            echo "### Dry run: would release $TAG at ${SHA:0:7} (nothing tagged or pushed)"
+            echo; echo "Files:"; echo '```'; ls -l dist/; echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
