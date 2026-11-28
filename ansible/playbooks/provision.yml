@@ -1,0 +1,140 @@
+---
+# Clone a cloud-init template into a new Kubernetes worker VM on Proxmox VE.
+#
+# Normally called by `kubemox up`, which picks vm_vmid / vm_name / vm_ip / pve_node
+# and passes them as extra vars. You can also run it by hand, see README.
+#
+# Proxmox API token from the environment:
+#   PVE_TOKEN_ID=root@pam!kubemox  PVE_TOKEN_SECRET=xxxxxxxx-....
+- name: Provision Kubernetes worker VM on Proxmox VE
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    pve_api_port: 8006
+    pve_validate_certs: true
+    pve_full_clone: true
+    pve_bridge: vmbr0
+    pve_vlan: null
+    pve_pool: null
+    pve_tag: kubemox
+    pve_clone_node: "{{ pve_node }}"
+    vm_disk: scsi0
+    vm_disk_size_gb: 50
+    vm_cores: 4
+    vm_memory_mb: 8192
+    vm_ci_user: ubuntu
+    vm_nameservers: "10.0.3.100 10.0.3.101"
+    vm_searchdomain: null
+    vm_ssh_timeout: 600
+    _token: "{{ lookup('ansible.builtin.env', 'PVE_TOKEN_ID') }}"
+    pve_auth: &pve_auth
+      api_host: "{{ pve_api_host }}"
+      api_port: "{{ pve_api_port }}"
+      api_user: "{{ _token.split('!')[0] }}"
+      api_token_id: "{{ _token.split('!')[1] }}"
+      api_token_secret: "{{ lookup('ansible.builtin.env', 'PVE_TOKEN_SECRET') }}"
+      validate_certs: "{{ pve_validate_certs }}"
+
+  tasks:
+    - name: Check required variables
+      ansible.builtin.assert:
+        that:
+          - pve_api_host is defined
+          - pve_node is defined
+          - pve_template_vmid is defined
+          - vm_vmid is defined
+          - vm_name is defined
+          - vm_ip is defined
+          - vm_ipconfig0 is defined
+          - vm_ssh_public_key | length > 0
+          - "'!' in _token"
+        fail_msg: >-
+          Missing input. Need pve_api_host, pve_node, pve_template_vmid, vm_vmid, vm_name,
+          vm_ip, vm_ipconfig0, vm_ssh_public_key and PVE_TOKEN_ID/PVE_TOKEN_SECRET in the env.
+
+    - name: Clone template to new VM {{ vm_name }}
+      community.proxmox.proxmox_kvm:
+        <<: *pve_auth
+        node: "{{ pve_clone_node }}"
+        vmid: "{{ pve_template_vmid }}"
+        clone: template
+        newid: "{{ vm_vmid }}"
+        name: "{{ vm_name }}"
+        target: "{{ pve_node if pve_node != pve_clone_node else omit }}"
+        full: "{{ pve_full_clone }}"
+        storage: "{{ pve_storage if pve_full_clone else omit }}"
+        format: "{{ 'unspecified' if not pve_full_clone else omit }}"
+        pool: "{{ pve_pool | default(omit, true) }}"
+        timeout: 900
+
+    - name: Configure CPU, memory, network and cloud-init
+      community.proxmox.proxmox_kvm:
+        <<: *pve_auth
+        node: "{{ pve_node }}"
+        vmid: "{{ vm_vmid }}"
+        update: true
+        update_unsafe: true
+        cores: "{{ vm_cores }}"
+        memory: "{{ vm_memory_mb }}"
+        agent: "enabled=1"
+        net:
+          net0: "virtio,bridge={{ pve_bridge }}{{ (',tag=' ~ pve_vlan) if pve_vlan else '' }}"
+        ciuser: "{{ vm_ci_user }}"
+        sshkeys: "{{ vm_ssh_public_key }}"
+        ipconfig:
+          ipconfig0: "{{ vm_ipconfig0 }}"
+        nameservers: "{{ vm_nameservers.split() }}"
+        searchdomains: "{{ [vm_searchdomain] if vm_searchdomain else omit }}"
+        tags:
+          - "{{ pve_tag }}"
+          - k8s
+
+    - name: Grow the system disk (GiB) to {{ vm_disk_size_gb }}
+      community.proxmox.proxmox_disk:
+        <<: *pve_auth
+        vmid: "{{ vm_vmid }}"
+        disk: "{{ vm_disk }}"
+        size: "{{ vm_disk_size_gb }}G"
+        state: resized
+
+    - name: Start {{ vm_name }}
+      community.proxmox.proxmox_kvm:
+        <<: *pve_auth
+        node: "{{ pve_node }}"
+        vmid: "{{ vm_vmid }}"
+        state: started
+
+    - name: Wait for SSH on {{ vm_ip }}
+      ansible.builtin.wait_for:
+        host: "{{ vm_ip }}"
+        port: 22
+        search_regex: OpenSSH
+        delay: 10
+        timeout: "{{ vm_ssh_timeout }}"
+
+- name: Wait for cloud-init on the new VM
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Add new VM to the in-memory inventory
+      ansible.builtin.add_host:
+        name: "{{ vm_name }}"
+        ansible_host: "{{ vm_ip }}"
+        ansible_user: "{{ vm_ci_user | default('ubuntu') }}"
+        ansible_connection: ssh
+        groups: [kubemox_new]
+
+- name: Finish cloud-init
+  hosts: kubemox_new
+  gather_facts: false
+  tasks:
+    - name: Wait for SSH login
+      ansible.builtin.wait_for_connection:
+        timeout: 300
+
+    - name: Wait until cloud-init is done
+      ansible.builtin.command: cloud-init status --wait
+      changed_when: false
+      failed_when: false

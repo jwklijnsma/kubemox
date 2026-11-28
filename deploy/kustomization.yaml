@@ -1,0 +1,18 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: kubemox
+resources:
+  - namespace.yaml
+  - rbac.yaml
+  - deployment.yaml
+configMapGenerator:
+  - name: kubemox-config
+    files:
+      - config.yaml=config.yaml
+  # Used when INVENTORY_REPO is empty: flat keys, mapped to paths in deployment.yaml
+  - name: kubemox-inventory
+    files:
+      - hosts.yaml=inventory/hosts.yaml
+images:
+  - name: ghcr.io/jwklijnsma/kubemox
+    newTag: main   # or a release, e.g. 0.1.0
