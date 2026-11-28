@@ -1,0 +1,35 @@
+# Your existing kubespray inventory (control plane, etcd, fixed workers).
+# kubemox adds its own VMs to kube_node through ansible/inventory/kubemox_inventory.py,
+# so do NOT list autoscaled workers here.
+all:
+  hosts:
+    k8s-cp1:
+      ansible_host: 10.0.3.61
+      ip: 10.0.3.61
+    k8s-cp2:
+      ansible_host: 10.0.3.62
+      ip: 10.0.3.62
+    k8s-cp3:
+      ansible_host: 10.0.3.63
+      ip: 10.0.3.63
+    k8s-w1:
+      ansible_host: 10.0.3.71
+      ip: 10.0.3.71
+  children:
+    kube_control_plane:
+      hosts:
+        k8s-cp1:
+        k8s-cp2:
+        k8s-cp3:
+    etcd:
+      hosts:
+        k8s-cp1:
+        k8s-cp2:
+        k8s-cp3:
+    kube_node:
+      hosts:
+        k8s-w1:
+    k8s_cluster:
+      children:
+        kube_control_plane:
+        kube_node:

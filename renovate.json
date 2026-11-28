@@ -1,0 +1,37 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", ":dependencyDashboard"],
+  "labels": ["dependencies"],
+  "prHourlyLimit": 4,
+  "prConcurrentLimit": 10,
+  "packageRules": [
+    {
+      "description": "Ansible collections in ansible/requirements.yml",
+      "matchManagers": ["ansible-galaxy"],
+      "groupName": "Ansible collections"
+    },
+    {
+      "description": "Python dependencies in pyproject.toml",
+      "matchManagers": ["pep621"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "Python dependencies"
+    },
+    {
+      "description": "The docs site (requirements-docs.txt)",
+      "matchFileNames": ["requirements-docs.txt"],
+      "commitMessageTopic": "docs dependency {{depName}}"
+    },
+    {
+      "description": "GitHub Actions: one PR for all minor and patch bumps",
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "GitHub Actions"
+    },
+    {
+      "description": "Base image: stay on the Python minor in the Dockerfile",
+      "matchManagers": ["dockerfile"],
+      "matchUpdateTypes": ["major", "minor"],
+      "enabled": false
+    }
+  ]
+}

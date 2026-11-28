@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+build/
+dist/
+ansible/collections/
+.venv/
+deploy/secret.yaml
+site/
+.cache/
+.DS_Store

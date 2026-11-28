@@ -1,0 +1,56 @@
+---
+# Stop and delete a kubemox worker VM. Refuses VMs without the kubemox tag.
+# Run kubespray remove-node.yml first (kubemox down does that for you).
+- name: Delete Kubernetes worker VM from Proxmox VE
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    pve_api_port: 8006
+    pve_validate_certs: true
+    pve_tag: kubemox
+    _token: "{{ lookup('ansible.builtin.env', 'PVE_TOKEN_ID') }}"
+    pve_auth: &pve_auth
+      api_host: "{{ pve_api_host }}"
+      api_port: "{{ pve_api_port }}"
+      api_user: "{{ _token.split('!')[0] }}"
+      api_token_id: "{{ _token.split('!')[1] }}"
+      api_token_secret: "{{ lookup('ansible.builtin.env', 'PVE_TOKEN_SECRET') }}"
+      validate_certs: "{{ pve_validate_certs }}"
+
+  tasks:
+    - name: Check required variables
+      ansible.builtin.assert:
+        that:
+          - pve_api_host is defined
+          - vm_vmid is defined
+          - "'!' in _token"
+
+    - name: Read VM {{ vm_vmid }}
+      community.proxmox.proxmox_vm_info:
+        <<: *pve_auth
+        vmid: "{{ vm_vmid }}"
+        config: current
+      register: vm_info
+
+    - name: Refuse to delete VMs not created by kubemox
+      ansible.builtin.assert:
+        that:
+          - vm_info.proxmox_vms | length == 1
+          - pve_tag in (vm_info.proxmox_vms[0].tags | default('') | replace(',', ';')).split(';')
+        fail_msg: "VM {{ vm_vmid }} has no '{{ pve_tag }}' tag, not deleting it"
+
+    - name: Stop VM {{ vm_vmid }}
+      community.proxmox.proxmox_kvm:
+        <<: *pve_auth
+        vmid: "{{ vm_vmid }}"
+        state: stopped
+        force: true
+        timeout: 120
+
+    - name: Delete VM {{ vm_vmid }}
+      community.proxmox.proxmox_kvm:
+        <<: *pve_auth
+        vmid: "{{ vm_vmid }}"
+        state: absent
+        timeout: 300

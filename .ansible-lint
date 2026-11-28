@@ -1,0 +1,10 @@
+---
+# The docs (Zensical) and Python code are not Ansible content.
+exclude_paths:
+  - docs/
+  - site/
+  - ansible/collections/
+  - deploy/
+  - kubemox/
+  - tests/
+  - .github/

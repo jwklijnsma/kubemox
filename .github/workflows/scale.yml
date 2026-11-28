@@ -1,0 +1,135 @@
+name: Scale workers on Proxmox
+
+# Manual only: add or remove kubespray workers with the kubemox CLI, on a
+# self-hosted runner that can reach the Proxmox API and the cluster nodes over SSH
+# (for example an LXC on the Proxmox host, as in shift-mox).
+#
+# Secrets live in the GitHub environment "kubemox"; add required reviewers there
+# if you want an approval click before every run:
+#   PVE_TOKEN_ID       kubemox@pve!autoscaler
+#   PVE_TOKEN_SECRET   the token UUID
+#   SSH_PRIVATE_KEY    the key kubespray uses for the cluster
+#   KUBEMOX_CONFIG     optional: the whole config.yaml (else vars.KUBEMOX_CONFIG_PATH)
+# Variables:
+#   KUBEMOX_CONFIG_PATH  config.yaml on the runner (default deploy/config.yaml in this repo)
+#   KUBESPRAY_VERSION    must match the cluster (default v2.29.1)
+#   KUBESPRAY_INVENTORY  your kubespray inventory dir on the runner (overrides the config)
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: What to do
+        type: choice
+        options: [up, down, list]
+        default: up
+      count:
+        description: "up: number of workers to add"
+        type: number
+        default: 1
+      node:
+        description: "down: node to remove (e.g. k8s-auto-7001)"
+        type: string
+        default: ""
+      dry_run:
+        description: Plan only, run nothing
+        type: boolean
+        default: true
+
+# One scale operation at a time: two kubespray runs on one cluster would collide.
+concurrency:
+  group: kubemox-scale
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  scale:
+    name: ${{ inputs.action }}${{ inputs.action == 'up' && format(' {0}', inputs.count) || '' }}${{ inputs.action == 'down' && format(' {0}', inputs.node) || '' }}${{ inputs.dry_run && ' (dry run)' || '' }}
+    runs-on: [self-hosted, linux, proxmox]
+    environment: kubemox
+    timeout-minutes: 180
+    env:
+      KUBESPRAY_VERSION: ${{ vars.KUBESPRAY_VERSION || 'v2.29.1' }}
+      ANSIBLE_FORCE_COLOR: "1"
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up kubespray and kubemox (cached on the runner)
+        run: |
+          set -euo pipefail
+          ks="$HOME/.cache/kubemox/kubespray-$KUBESPRAY_VERSION"
+          if [ ! -d "$ks/.git" ]; then
+            git clone -q --depth 1 --branch "$KUBESPRAY_VERSION" https://github.com/kubernetes-sigs/kubespray.git "$ks"
+          fi
+          venv="$HOME/.cache/kubemox/venv-$KUBESPRAY_VERSION"
+          [ -x "$venv/bin/python" ] || python3 -m venv "$venv"
+          "$venv/bin/pip" install -q --upgrade pip
+          "$venv/bin/pip" install -q -r "$ks/requirements.txt"
+          "$venv/bin/pip" install -q .
+          "$venv/bin/ansible-galaxy" collection install -r ansible/requirements.yml -p ./ansible/collections
+          echo "$venv/bin" >> "$GITHUB_PATH"
+          echo "KUBESPRAY_DIR=$ks" >> "$GITHUB_ENV"
+
+      - name: Write secrets and config to a private temp dir
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          KUBEMOX_CONFIG_CONTENT: ${{ secrets.KUBEMOX_CONFIG }}
+          KUBEMOX_CONFIG_PATH: ${{ vars.KUBEMOX_CONFIG_PATH }}
+          KUBESPRAY_INVENTORY: ${{ vars.KUBESPRAY_INVENTORY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          d="$RUNNER_TEMP/kubemox"; mkdir -p "$d"
+          [ -n "$SSH_PRIVATE_KEY" ] || { echo "::error::Secret SSH_PRIVATE_KEY is not set in the 'kubemox' environment"; exit 1; }
+          printf '%s\n' "$SSH_PRIVATE_KEY" > "$d/id_ed25519"
+          ssh-keygen -y -f "$d/id_ed25519" > "$d/id_ed25519.pub"
+          if [ -n "$KUBEMOX_CONFIG_CONTENT" ]; then
+            printf '%s\n' "$KUBEMOX_CONFIG_CONTENT" > "$d/config.yaml"
+          else
+            cp "${KUBEMOX_CONFIG_PATH:-deploy/config.yaml}" "$d/config.yaml"
+          fi
+          # point the config at this run's kubespray, key and (optionally) inventory
+          python3 - "$d" <<'EOF'
+          import os, sys, yaml
+          d = sys.argv[1]
+          p = f"{d}/config.yaml"
+          cfg = yaml.safe_load(open(p)) or {}
+          ks = cfg.setdefault("kubespray", {})
+          ks["dir"] = os.environ["KUBESPRAY_DIR"]
+          ks["ssh_private_key"] = f"{d}/id_ed25519"
+          if os.environ.get("KUBESPRAY_INVENTORY"):
+              ks["inventory"] = os.environ["KUBESPRAY_INVENTORY"]
+          cfg.setdefault("vm", {})["ssh_public_key"] = open(f"{d}/id_ed25519.pub").read().strip()
+          yaml.safe_dump(cfg, open(p, "w"))
+          print("kubespray inventory:", ks.get("inventory"))
+          EOF
+          echo "KUBEMOX_CONFIG=$d/config.yaml" >> "$GITHUB_ENV"
+
+      - name: kubemox ${{ inputs.action }}
+        env:
+          PVE_TOKEN_ID: ${{ secrets.PVE_TOKEN_ID }}
+          PVE_TOKEN_SECRET: ${{ secrets.PVE_TOKEN_SECRET }}
+          ACTION: ${{ inputs.action }}
+          COUNT: ${{ inputs.count }}
+          NODE: ${{ inputs.node }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          for v in PVE_TOKEN_ID PVE_TOKEN_SECRET; do
+            [ -n "${!v}" ] || { echo "::error::Secret $v is not set in the 'kubemox' environment"; exit 1; }
+          done
+          export KUBEMOX_PLAYBOOK_DIR="$PWD/ansible"
+          flags=()
+          [ "$DRY_RUN" = true ] && flags+=(--dry-run)
+          case "$ACTION" in
+            up)   kubemox "${flags[@]}" up "$COUNT" ;;
+            down) [[ "$NODE" =~ ^[a-z0-9][a-z0-9.-]*$ ]] || { echo "::error::set a valid node name"; exit 1; }
+                  kubemox "${flags[@]}" down "$NODE" ;;
+            list) kubemox list ;;
+          esac
+          { echo '### Managed VMs'; echo '```'; kubemox list; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Remove secrets
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/kubemox"

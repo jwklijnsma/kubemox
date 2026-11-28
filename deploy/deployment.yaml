@@ -1,0 +1,120 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kubemox
+  labels: {app.kubernetes.io/name: kubemox}
+spec:
+  replicas: 1            # must stay 1: scale operations run serially in-process
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app.kubernetes.io/name: kubemox}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: kubemox}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+    spec:
+      serviceAccountName: kubemox
+      # never run on a node this controller may delete; control plane is fine
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - {key: kubemox.io/managed, operator: DoesNotExist}
+      tolerations:
+        - {key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}
+      securityContext:
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      initContainers:
+        - name: prepare
+          image: ghcr.io/jwklijnsma/kubemox
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              # ssh refuses group-readable keys, so copy them with 0600
+              mkdir -p /work/ssh
+              cp /secrets/ssh/id_ed25519 /work/ssh/id_ed25519
+              cp /secrets/ssh/id_ed25519.pub /work/ssh/id_ed25519.pub
+              chmod 600 /work/ssh/id_ed25519
+              if [ -n "$INVENTORY_REPO" ]; then
+                if [ -f /secrets/git/id_ed25519 ]; then
+                  cp /secrets/git/id_ed25519 /work/ssh/git_key && chmod 600 /work/ssh/git_key
+                  export GIT_SSH_COMMAND="ssh -i /work/ssh/git_key -o StrictHostKeyChecking=accept-new"
+                fi
+                git clone --depth 1 --branch "$INVENTORY_REF" "$INVENTORY_REPO" /work/repo
+                cp -r "/work/repo/$INVENTORY_PATH" /work/inventory
+              else
+                cp -rL /inventory-cm /work/inventory
+              fi
+              ls -R /work/inventory
+          env:
+            # Git repo holding your kubespray inventory (hosts.yaml + group_vars/).
+            # Leave empty to use the kubemox-inventory ConfigMap instead.
+            - {name: INVENTORY_REPO, value: ""}
+            - {name: INVENTORY_REF, value: main}
+            - {name: INVENTORY_PATH, value: inventory/k8s}
+            - {name: HOME, value: /work}
+          volumeMounts:
+            - {name: work, mountPath: /work}
+            - {name: ssh, mountPath: /secrets/ssh, readOnly: true}
+            - {name: git, mountPath: /secrets/git, readOnly: true}
+            - {name: inventory-cm, mountPath: /inventory-cm, readOnly: true}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+      containers:
+        - name: kubemox
+          image: ghcr.io/jwklijnsma/kubemox
+          args: ["controller", "--metrics-port", "8080"]
+          env:
+            - {name: KUBEMOX_CONFIG, value: /etc/kubemox/config.yaml}
+            - {name: HOME, value: /work}
+            # set to "true" first to watch the decisions without touching anything
+            - {name: KUBEMOX_DRY_RUN, value: "false"}
+          envFrom:
+            - secretRef: {name: kubemox-proxmox}
+          ports:
+            - {name: metrics, containerPort: 8080}
+          livenessProbe:
+            httpGet: {path: /metrics, port: metrics}
+            initialDelaySeconds: 20
+            periodSeconds: 30
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 1Gi}
+          volumeMounts:
+            - {name: config, mountPath: /etc/kubemox/config.yaml, subPath: config.yaml, readOnly: true}
+            - {name: work, mountPath: /etc/kubemox/inventory, subPath: inventory}
+            - {name: work, mountPath: /etc/kubemox/ssh, subPath: ssh}
+            - {name: work, mountPath: /work}
+            - {name: tmp, mountPath: /tmp}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+      volumes:
+        - name: work
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+        - name: config
+          configMap: {name: kubemox-config}
+        - name: ssh
+          secret: {secretName: kubemox-ssh}
+        - name: git
+          secret: {secretName: kubemox-git, optional: true}
+        - name: inventory-cm
+          configMap:
+            name: kubemox-inventory
+            # ConfigMap keys are flat; map them to the kubespray layout here, e.g.
+            # items:
+            #   - {key: hosts.yaml, path: hosts.yaml}
+            #   - {key: all.yml, path: group_vars/all/all.yml}
+            #   - {key: k8s-cluster.yml, path: group_vars/k8s_cluster/k8s-cluster.yml}
+            #   - {key: addons.yml, path: group_vars/k8s_cluster/addons.yml}
