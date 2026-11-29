@@ -148,7 +148,7 @@ jobs:
   build:
     needs: [plan, lint]
     if: needs.plan.outputs.skip != 'true'
-    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || fromJSON('["self-hosted","projects"]') }}
+    runs-on: ubuntu-latest  # needs preinstalled kubectl / sudo for browser deps
     env:
       VERSION: ${{ needs.plan.outputs.version }}
       OWNER: ${{ github.repository_owner }}
