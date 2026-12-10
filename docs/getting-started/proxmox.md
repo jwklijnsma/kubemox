@@ -12,7 +12,7 @@ With `libguestfs-tools` installed it also bakes in `qemu-guest-agent`.
 
 !!! tip "Shared or local storage"
     Proxmox can only clone a template on **local** storage on its own node. Either put
-    one template on shared storage (`template: 9000` and `template_node: node04`), or
+    one template on shared storage (`template: 9000` and `template_node: pve01`), or
     create one per node and map them: `template: {node01: 9001, node02: 9002}`.
 
 ## API token

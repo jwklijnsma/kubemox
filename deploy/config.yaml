@@ -1,15 +1,15 @@
 # kubemox configuration. Secrets (PVE_TOKEN_ID / PVE_TOKEN_SECRET) come from the environment.
 proxmox:
-  host: node04.home.janwiebe.eu
+  host: pve01.home.example.org
   port: 8006
   verify_ssl: true
   # Nodes allowed to host autoscaled workers (empty = every online node)
-  nodes: [node01, node02, node04, node08]
+  nodes: [pve01, pve02, pve03]
   # One template on shared storage:
   template: 9000
-  template_node: node04
+  template_node: pve01
   # ...or one template per node on local storage:
-  # template: {node01: 9001, node02: 9002, node04: 9004, node08: 9008}
+  # template: {pve01: 9001, pve02: 9002, pve03: 9003}
   storage: local-lvm
   full_clone: true
   bridge: vmbr0
@@ -28,12 +28,12 @@ vm:
   # ssh_public_key: defaults to <kubespray.ssh_private_key>.pub
 
 network:
-  cidr: 10.0.3.0/24
-  gateway: 10.0.3.1
-  pool_start: 10.0.3.200
-  pool_end: 10.0.3.219
-  nameservers: [10.0.3.100, 10.0.3.101]
-  searchdomain: home.janwiebe.eu
+  cidr: 192.168.1.0/24
+  gateway: 192.168.1.1
+  pool_start: 192.168.1.200
+  pool_end: 192.168.1.219
+  nameservers: [192.168.1.100, 192.168.1.101]
+  searchdomain: home.example.org
 
 scaling:
   min_nodes: 0
