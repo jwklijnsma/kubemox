@@ -34,9 +34,9 @@ Unknown keys are an error, so typos don't go unnoticed.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `cidr` / `gateway` | `10.0.3.0/24` / `10.0.3.1` | Node network |
-| `pool_start` / `pool_end` | `10.0.3.200` / `10.0.3.220` | Static IPs for new workers |
-| `nameservers` | `[10.0.3.100, 10.0.3.101]` | DNS via cloud-init |
+| `cidr` / `gateway` | `192.168.1.0/24` / `192.168.1.1` | Node network |
+| `pool_start` / `pool_end` | `192.168.1.200` / `192.168.1.220` | Static IPs for new workers |
+| `nameservers` | `[192.168.1.100, 192.168.1.101]` | DNS via cloud-init |
 | `searchdomain` | none | DNS search domain |
 
 ## scaling

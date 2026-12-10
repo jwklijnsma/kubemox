@@ -24,7 +24,7 @@
     vm_cores: 4
     vm_memory_mb: 8192
     vm_ci_user: ubuntu
-    vm_nameservers: "10.0.3.100 10.0.3.101"
+    vm_nameservers: "192.168.1.100 192.168.1.101"
     vm_searchdomain: null
     vm_ssh_timeout: 600
     _token: "{{ lookup('ansible.builtin.env', 'PVE_TOKEN_ID') }}"

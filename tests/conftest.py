@@ -42,8 +42,8 @@ def cfg():
         "proxmox": {"host": "pve.example", "nodes": ["node01", "node02"], "template": 9000,
                     "vmid_min": 7000, "vmid_max": 7010},
         "vm": {"cores": 4, "memory_mb": 8192, "ssh_public_key": "ssh-ed25519 AAAA test"},
-        "network": {"cidr": "10.0.3.0/24", "gateway": "10.0.3.1",
-                    "pool_start": "10.0.3.200", "pool_end": "10.0.3.203"},
+        "network": {"cidr": "192.168.1.0/24", "gateway": "192.168.1.1",
+                    "pool_start": "192.168.1.200", "pool_end": "192.168.1.203"},
         "scaling": {"min_nodes": 0, "max_nodes": 3, "pending_grace_seconds": 30,
                     "scale_up_cooldown_seconds": 0, "scale_down_cooldown_seconds": 0,
                     "scale_down_unneeded_seconds": 60},
@@ -60,8 +60,8 @@ def fake_api():
         {"type": "lxc", "vmid": 100, "node": "node01", "name": "ct", "tags": "kubemox"},
     ]
     vm_configs = {
-        7000: {"ipconfig0": "ip=10.0.3.200/24,gw=10.0.3.1"},
-        7001: {"ipconfig0": "ip=10.0.3.50/24,gw=10.0.3.1"},
+        7000: {"ipconfig0": "ip=192.168.1.200/24,gw=192.168.1.1"},
+        7001: {"ipconfig0": "ip=192.168.1.50/24,gw=192.168.1.1"},
     }
     gib = 2**30
     nodes = [

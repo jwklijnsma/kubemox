@@ -35,4 +35,4 @@ guest-agent rights are needed.
 ## IP pool
 
 Pick a range in the node network that DHCP never hands out, for example
-`10.0.3.200–10.0.3.219`, and set it as `network.pool_start` / `pool_end`.
+`192.168.1.200–192.168.1.219`, and set it as `network.pool_start` / `pool_end`.

@@ -26,7 +26,7 @@ class ManagedVM:
 
 
 def parse_ipconfig(value: str | None) -> str | None:
-    """'ip=10.0.3.201/24,gw=10.0.3.1' -> '10.0.3.201'"""
+    """'ip=192.168.1.201/24,gw=192.168.1.1' -> '192.168.1.201'"""
     if not value:
         return None
     m = _IP_RE.search(value)

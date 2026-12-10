@@ -6,15 +6,15 @@ from kubemox.runner import Runner, ScaleError
 
 
 def test_parse_ipconfig():
-    assert parse_ipconfig("ip=10.0.3.5/24,gw=10.0.3.1") == "10.0.3.5"
-    assert parse_ipconfig("gw=10.0.3.1,ip=10.0.3.6/24") == "10.0.3.6"
+    assert parse_ipconfig("ip=192.168.1.5/24,gw=192.168.1.1") == "192.168.1.5"
+    assert parse_ipconfig("gw=192.168.1.1,ip=192.168.1.6/24") == "192.168.1.6"
     assert parse_ipconfig("ip=dhcp") is None
     assert parse_ipconfig(None) is None
 
 
 def test_managed_vms_only_tagged_qemu(cfg, fake_api):
     vms = Proxmox(cfg, api=fake_api).managed_vms()
-    assert [(v.vmid, v.ip) for v in vms] == [(7000, "10.0.3.200")]
+    assert [(v.vmid, v.ip) for v in vms] == [(7000, "192.168.1.200")]
 
 
 def test_pick_node_spreads_and_respects_allowlist(cfg, fake_api):
@@ -26,24 +26,24 @@ def test_pick_node_spreads_and_respects_allowlist(cfg, fake_api):
 
 
 def test_ipam(cfg):
-    assert ipam.allocate(cfg.network, ["10.0.3.200", None]) == "10.0.3.201"
-    assert ipam.ipconfig0(cfg.network, "10.0.3.201") == "ip=10.0.3.201/24,gw=10.0.3.1"
+    assert ipam.allocate(cfg.network, ["192.168.1.200", None]) == "192.168.1.201"
+    assert ipam.ipconfig0(cfg.network, "192.168.1.201") == "ip=192.168.1.201/24,gw=192.168.1.1"
     with pytest.raises(RuntimeError):
-        ipam.allocate(cfg.network, [f"10.0.3.{i}" for i in range(200, 204)])
+        ipam.allocate(cfg.network, [f"192.168.1.{i}" for i in range(200, 204)])
 
 
 def test_inventory_shape(cfg, fake_api):
     inv = inventory.build(cfg, Proxmox(cfg, api=fake_api).managed_vms())
     assert inv["kube_node"]["hosts"] == ["k8s-auto-7000"]
     hv = inv["_meta"]["hostvars"]["k8s-auto-7000"]
-    assert hv["ansible_host"] == "10.0.3.200"
+    assert hv["ansible_host"] == "192.168.1.200"
     assert hv["node_labels"][MANAGED_LABEL] == "true"
 
 
 def test_plan_nodes_respects_max_and_unique_ids(cfg, fake_api):
     r = Runner(cfg, Proxmox(cfg, api=fake_api))
     plan = r.plan_nodes(5)  # max_nodes 3, one exists -> 2
-    assert [(n.vmid, n.ip) for n in plan] == [(7002, "10.0.3.201"), (7003, "10.0.3.202")]
+    assert [(n.vmid, n.ip) for n in plan] == [(7002, "192.168.1.201"), (7003, "192.168.1.202")]
     assert {n.pve_node for n in plan} == {"node01", "node02"}
     assert plan[0].name == "k8s-auto-7002"
 
