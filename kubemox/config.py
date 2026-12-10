@@ -57,11 +57,11 @@ class VMSpec:
 
 @dataclass
 class NetworkConfig:
-    cidr: str = "10.0.3.0/24"
-    gateway: str = "10.0.3.1"
-    pool_start: str = "10.0.3.200"
-    pool_end: str = "10.0.3.220"
-    nameservers: list[str] = field(default_factory=lambda: ["10.0.3.100", "10.0.3.101"])
+    cidr: str = "192.168.1.0/24"
+    gateway: str = "192.168.1.1"
+    pool_start: str = "192.168.1.200"
+    pool_end: str = "192.168.1.220"
+    nameservers: list[str] = field(default_factory=lambda: ["192.168.1.100", "192.168.1.101"])
     searchdomain: str | None = None
 
     @property
