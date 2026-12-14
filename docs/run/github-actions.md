@@ -41,5 +41,5 @@ kubespray and a venv are cached per version in `~/.cache/kubemox` on the runner.
 | `docs.yml` | builds this site with Zensical and publishes it to GitHub Pages |
 | `image.yml` | builds the image on PRs, pushes `:main` and `:sha-…` from main |
 | `release.yml` / `auto-release.yml` | tags `vX.Y.Z`, GitHub release notes, image `:X.Y.Z`, `:X.Y`, `:latest` |
-| `renovate.yml` / `automerge.yml` | dependency PRs, merged automatically for patch/minor when checks pass |
+| `automerge.yml` | dependency PRs, merged automatically for patch/minor when checks pass |
 | `reviewdog.yml` | actionlint, shellcheck, ruff, yamllint, ansible-lint as PR comments |
