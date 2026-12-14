@@ -38,7 +38,7 @@ Releases work like shift-mox:
 
     `auto-release.yml` starts a patch release after each of your merged PRs and every
     Monday, when `main` has new commits.
-- **Renovate** (`renovate.yml`, needs the `RENOVATE_TOKEN` secret) opens dependency PRs;
+- **Renovate** (the Mend Renovate GitHub App, no token needed) opens dependency PRs;
   **automerge** merges patch/minor ones when every check passes.
 
 !!! warning "kubespray is not auto-updated"
