@@ -53,7 +53,7 @@ jobs:
       KUBESPRAY_VERSION: ${{ vars.KUBESPRAY_VERSION || 'v2.29.1' }}
       ANSIBLE_FORCE_COLOR: "1"
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up kubespray and kubemox (cached on the runner)
         run: |
